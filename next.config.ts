@@ -7,8 +7,9 @@ const nextConfig: NextConfig = {
     remotePatterns: [
       {
     	protocol: 'https',
-    	hostname: 'dsssign.se.cpe.eng.cmu.ac.th', // เพิ่มโดเมนตัวเอง
-    	pathname: '/storage/v1/object/public/**',
+    	//hostname: 'dsssign.se.cpe.eng.cmu.ac.th', // เพิ่มโดเมนตัวเอง
+    	hostname: 'dsssign.cpecmu.com',
+	pathname: '/storage/v1/object/public/**',
       },
       {
         protocol: 'http',

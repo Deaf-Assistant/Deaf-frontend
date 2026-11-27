@@ -2,6 +2,10 @@
 FROM node:20-alpine AS deps
 WORKDIR /app
 COPY package*.json ./
+# add new this line
+ENV CYPRESS_INSTALL_BINARY=0
+#
+
 RUN npm install
 
 # ---------- builder ----------
