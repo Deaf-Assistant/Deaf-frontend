@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase";
 import Link from "next/link";
+import { uploadResumable } from "@/lib/api";
 
 const supabase = createClient();
 
@@ -207,10 +208,23 @@ export default function AdminMediaPage() {
                 headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ bucket: replaceTarget.bucket, name: replaceTarget.name }),
             });
-            const { error } = await supabase.storage
-                .from(replaceTarget.bucket)
-                .upload(replaceTarget.name, replaceFile, { upsert: true });
-            if (error) throw error;
+            // const { error } = await supabase.storage
+            //     .from(replaceTarget.bucket)
+            //     .upload(replaceTarget.name, replaceFile, { upsert: true });
+            // if (error) throw error;
+            if (replaceFile.size > 6 * 1024 * 1024) {
+                await uploadResumable(
+                    replaceTarget.bucket,
+                    replaceTarget.name,
+                    replaceFile,
+                    { upsert: true },
+                );
+            } else {
+                const { error } = await supabase.storage
+                    .from(replaceTarget.bucket)
+                    .upload(replaceTarget.name, replaceFile, { upsert: true });
+                if (error) throw error;
+            }
             await fetchMedia();
             setReplaceTarget(null);
             setReplaceFile(null);

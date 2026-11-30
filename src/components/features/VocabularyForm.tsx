@@ -208,8 +208,27 @@ export default function VocabularyForm({
       };
 
       await onSubmit(submitData); // 👈 await เพื่อความชัวร์
+    // } catch (error: any) {
+    //   alert("เกิดข้อผิดพลาดในการอัปโหลดไฟล์: " + error.message);
+    //   submitLockRef.current = false; // ❗ ปลดล็อกเฉพาะกรณี error
+    // }
     } catch (error: any) {
-      alert("เกิดข้อผิดพลาดในการอัปโหลดไฟล์: " + error.message);
+      const raw = String(error?.message ?? error);
+
+      // error พวกนี้คือ response ที่ไม่ใช่ JSON (เช่น "Internal Server Error")
+      // Chrome: "Unexpected token 'I'..."  /  Safari: "The string did not match..."
+      const isNetworkish =
+        /not valid JSON|did not match the expected pattern|Failed to fetch|Load failed|NetworkError|timeout|aborted/i
+          .test(raw);
+
+      alert(
+        isNetworkish
+          ? "อัปโหลดไม่สำเร็จ — ไฟล์อาจใหญ่เกินไป หรือใช้เวลานานเกินกำหนด\n" +
+            "กรุณาบีบอัดวิดีโอให้เล็กลงแล้วลองใหม่อีกครั้ง\n\n" +
+            `(รายละเอียดทางเทคนิค: ${raw})`
+          : "เกิดข้อผิดพลาดในการอัปโหลดไฟล์: " + raw
+      );
+
       submitLockRef.current = false; // ❗ ปลดล็อกเฉพาะกรณี error
     }
   };

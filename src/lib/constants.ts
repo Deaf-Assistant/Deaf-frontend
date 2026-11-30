@@ -22,8 +22,14 @@ export const FILE_LIMITS = {
     // เพิ่ม '.gif' และ 'image/gif' เข้าไปครับ
     ACCEPTED: ['.jpg', '.jpeg', '.png', '.webp', '.gif', 'image/jpeg', 'image/png', 'image/webp', 'image/gif']
   },
+  // VIDEO: {
+  //   MAX_SIZE: 100 * 1024 * 1024, // 100MB
+  //   ACCEPTED: ['.mp4', '.mov', '.webm', 'video/mp4', 'video/quicktime', 'video/webm', 'image/gif', '.mkv', 'video/mkv', 'video/x-matroska']
+  // }
   VIDEO: {
-    MAX_SIZE: 100 * 1024 * 1024, // 100MB
+    // เพดานจริงของ storage-api คือ 50MB (ดู response header `tus-max-size`)
+    // ตั้งเกิน 50MB ไม่ช่วยอะไร เพราะ server ปฏิเสธอยู่ดี
+    MAX_SIZE: 45 * 1024 * 1024, // 45MB
     ACCEPTED: ['.mp4', '.mov', '.webm', 'video/mp4', 'video/quicktime', 'video/webm', 'image/gif', '.mkv', 'video/mkv', 'video/x-matroska']
   }
 };

@@ -1,8 +1,7 @@
 
 import { createClient } from './supabase';
 import type { UserRole } from '@/types';
-
-
+import * as tus from 'tus-js-client';
 
 const supabase = createClient();
 
@@ -667,22 +666,136 @@ export const chaptersApi = {
 
 };
 
+// // ─────────────────────────────────────────────────────────────────────────────
+// // Upload API
+// // Handles file uploads (images and videos) to Supabase Storage.
+// // ─────────────────────────────────────────────────────────────────────────────
+// export const uploadApi = {
+//   /**
+//    * Uploads a file (image or video) to the appropriate Supabase Storage bucket
+//    * and returns its publicly accessible URL.
+//    * A timestamp-based filename is generated to prevent collisions.
+//    *
+//    * @param {File} file - The file object to upload.
+//    * @param {'image' | 'video'} type - The type of media being uploaded, determines the target bucket.
+//    * @returns {Promise<{ url: string }>} An object containing the public URL of the uploaded file.
+//    * @throws {StorageError} If the upload fails.
+//    */
+//   async uploadFile(file: File, type: 'image' | 'video') {
+//     // 1. Select the target bucket based on file type
+//     const bucketName = type === 'image' ? 'images' : 'videos';
+
+//     // 2. Generate a unique filename using timestamp
+//     const fileExt = file.name.split('.').pop();
+//     const fileName = `${Date.now()}.${fileExt}`;
+//     const filePath = `${fileName}`;
+
+//     // 3. Upload the file
+//     const { error } = await supabase.storage
+//       .from(bucketName)
+//       .upload(filePath, file, {
+//         cacheControl: '3600',
+//         upsert: false
+//       });
+
+//     if (error) throw error;
+
+//     // 4. Retrieve and return the public URL
+//     const { data } = supabase.storage
+//       .from(bucketName)
+//       .getPublicUrl(filePath);
+
+//     return { url: data.publicUrl };
+//   }
+// };
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Upload API
 // Handles file uploads (images and videos) to Supabase Storage.
+//
+// ไฟล์ใหญ่ (> 6MB) ใช้ TUS resumable upload — หั่นเป็นชิ้นละ 6MB
+// เพราะการยิง request เดียวขนาดใหญ่จะตายที่ Next.js rewrites() proxy
+// (ดู next.config.ts: /storage/v1/:path* → Kong) ประมาณวินาทีที่ 30
+//
+// เพดานแข็งของ storage-api คือ 50MB (ดู response header `tus-max-size`)
 // ─────────────────────────────────────────────────────────────────────────────
+
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+
+/** ไฟล์ใหญ่กว่านี้จะสลับไปใช้ TUS */
+const RESUMABLE_THRESHOLD = 6 * 1024 * 1024; // 6MB
+
+/**
+ * อัปโหลดไฟล์แบบ resumable (TUS) ไปยัง Supabase Storage
+ * หั่นไฟล์เป็นชิ้นละ 6MB ส่งทีละชิ้น — เน็ตหลุดแล้วต่อจากจุดเดิมได้
+ *
+ * @param bucketName       ชื่อ bucket ('images' | 'videos')
+ * @param filePath         path ปลายทางใน bucket
+ * @param file             ไฟล์ที่จะอัป
+ * @param opts.upsert      เขียนทับไฟล์เดิมไหม (default: false)
+ * @param opts.onProgress  callback รับ % ความคืบหน้า (0-100)
+ */
+export async function uploadResumable(
+  bucketName: string,
+  filePath: string,
+  file: File,
+  opts: { upsert?: boolean; onProgress?: (pct: number) => void } = {},
+): Promise<void> {
+  const { data: { session } } = await supabase.auth.getSession();
+  const token = session?.access_token ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+
+  await new Promise<void>((resolve, reject) => {
+    const upload = new tus.Upload(file, {
+      endpoint: `${SUPABASE_URL}/storage/v1/upload/resumable`,
+      retryDelays: [0, 1000, 3000, 5000, 10000],
+      headers: {
+        authorization: `Bearer ${token}`,
+        'x-upsert': opts.upsert ? 'true' : 'false',
+      },
+      uploadDataDuringCreation: true,
+      removeFingerprintOnSuccess: true,
+      chunkSize: 6 * 1024 * 1024, // ⚠️ Supabase บังคับ 6MB เป๊ะ ห้ามเปลี่ยน
+      metadata: {
+        bucketName,
+        objectName: filePath,
+        contentType: file.type || 'application/octet-stream',
+        cacheControl: '3600',
+      },
+      onProgress: (sent, total) => {
+        opts.onProgress?.(Math.round((sent / total) * 100));
+      },
+      onError: (err) => reject(err),
+      onSuccess: () => resolve(),
+    });
+
+    upload
+      .findPreviousUploads()
+      .then((prev) => {
+        if (prev.length) upload.resumeFromPreviousUpload(prev[0]);
+        upload.start();
+      })
+      .catch(reject);
+  });
+}
+
+
 export const uploadApi = {
   /**
    * Uploads a file (image or video) to the appropriate Supabase Storage bucket
    * and returns its publicly accessible URL.
    * A timestamp-based filename is generated to prevent collisions.
    *
-   * @param {File} file - The file object to upload.
-   * @param {'image' | 'video'} type - The type of media being uploaded, determines the target bucket.
-   * @returns {Promise<{ url: string }>} An object containing the public URL of the uploaded file.
-   * @throws {StorageError} If the upload fails.
+   * ไฟล์เล็กใช้วิธีเดิม / ไฟล์ใหญ่สลับไปใช้ TUS อัตโนมัติ
+   *
+   * @param file        ไฟล์ที่จะอัปโหลด
+   * @param type        'image' | 'video' — ใช้เลือก bucket
+   * @param onProgress  (optional) callback รับ % ความคืบหน้า
    */
-  async uploadFile(file: File, type: 'image' | 'video') {
+  async uploadFile(
+    file: File,
+    type: 'image' | 'video',
+    onProgress?: (pct: number) => void,
+  ) {
     // 1. Select the target bucket based on file type
     const bucketName = type === 'image' ? 'images' : 'videos';
 
@@ -692,14 +805,19 @@ export const uploadApi = {
     const filePath = `${fileName}`;
 
     // 3. Upload the file
-    const { error } = await supabase.storage
-      .from(bucketName)
-      .upload(filePath, file, {
-        cacheControl: '3600',
-        upsert: false
-      });
+    if (file.size > RESUMABLE_THRESHOLD) {
+      await uploadResumable(bucketName, filePath, file, { onProgress });
+    } else {
+      const { error } = await supabase.storage
+        .from(bucketName)
+        .upload(filePath, file, {
+          cacheControl: '3600',
+          upsert: false
+        });
 
-    if (error) throw error;
+      if (error) throw error;
+      onProgress?.(100);
+    }
 
     // 4. Retrieve and return the public URL
     const { data } = supabase.storage
