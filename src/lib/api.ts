@@ -726,6 +726,40 @@ const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const RESUMABLE_THRESHOLD = 6 * 1024 * 1024; // 6MB
 
 /**
+ * สร้าง HttpStack ที่ดักแก้ host ของทุก request ให้ชี้กลับมาที่โดเมนจริง
+ *
+ * ที่ต้องมีเพราะ: Next.js rewrites() (ดู next.config.ts) เปลี่ยน Host header
+ * ระหว่าง proxy ไป Kong ทำให้ storage-api เข้าใจว่าตัวเองคือ 10.10.184.128:8000
+ * แล้วตอบ `Location` ของ TUS กลับมาเป็น URL ภายในนั้น ซึ่งเบราว์เซอร์ยิงต่อไม่ได้
+ * (IP วงใน + http บนหน้า https = mixed content ถูกบล็อก)
+ *
+ * ลองส่ง X-Forwarded-Host/Proto มาแล้วไม่ได้ผล เพราะ Kong เขียนทับเอง
+ * จึงต้องแก้ที่ฝั่ง client แทน
+ */
+function createRewritingHttpStack(): tus.HttpStack {
+  const base = new tus.DefaultHttpStack({});
+  const publicOrigin = new URL(SUPABASE_URL).origin;
+
+  return {
+    createRequest(method: string, url: string) {
+      let fixed = url;
+      try {
+        const u = new URL(url, publicOrigin);
+        if (u.pathname.startsWith('/storage/v1/')) {
+          fixed = `${publicOrigin}${u.pathname}${u.search}`;
+        }
+      } catch {
+        // URL แปลกๆ ก็ปล่อยผ่านไปตามเดิม
+      }
+      return base.createRequest(method, fixed);
+    },
+    getName() {
+      return 'RewriteHostHttpStack';
+    },
+  };
+}
+
+/**
  * อัปโหลดไฟล์แบบ resumable (TUS) ไปยัง Supabase Storage
  * หั่นไฟล์เป็นชิ้นละ 6MB ส่งทีละชิ้น — เน็ตหลุดแล้วต่อจากจุดเดิมได้
  *
@@ -747,6 +781,7 @@ export async function uploadResumable(
   await new Promise<void>((resolve, reject) => {
     const upload = new tus.Upload(file, {
       endpoint: `${SUPABASE_URL}/storage/v1/upload/resumable`,
+      httpStack: createRewritingHttpStack(),
       retryDelays: [0, 1000, 3000, 5000, 10000],
       headers: {
         authorization: `Bearer ${token}`,
